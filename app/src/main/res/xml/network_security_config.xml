@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Mescla Local operates strictly offline over local Wi-Fi LAN WebSockets (ws://<host-ip>:<port>). -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

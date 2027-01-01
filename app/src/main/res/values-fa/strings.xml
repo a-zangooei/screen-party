@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">مسکلا لوکال</string>
+    <string name="app_tagline">گوشی‌های اطراف را به یک صفحه بازی مشترک تبدیل کنید</string>
+    <string name="home_create_room">ساخت اتاق</string>
+    <string name="home_join_room">ورود به اتاق</string>
+    <string name="home_history">تاریخچه بازی</string>
+    <string name="home_settings">تنظیمات</string>
+    <string name="home_offline_badge">۱۰۰٪ آفلاین • وای‌فای محلی</string>
+    <string name="home_player_name_label">نام شما</string>
+
+    <string name="common_back">بازگشت</string>
+    <string name="common_cancel">انصراف</string>
+    <string name="common_save">ذخیره</string>
+    <string name="common_close">بستن</string>
+    <string name="common_retry">تلاش مجدد</string>
+    <string name="common_ok">تأیید</string>
+    <string name="common_copy">کپی</string>
+    <string name="common_copied">کپی شد</string>
+    <string name="common_players_count">%1$d از %2$d بازیکن</string>
+    <string name="common_host_badge">میزبان</string>
+    <string name="common_ready">آماده</string>
+    <string name="common_not_ready">منتظر</string>
+    <string name="common_connected">متصل</string>
+    <string name="common_reconnecting">در حال اتصال مجدد</string>
+    <string name="common_disconnected">قطع شده</string>
+    <string name="common_team_label">تیم %1$d</string>
+    <string name="common_no_team">انفرادی</string>
+
+    <string name="create_room_title">ساخت اتاق</string>
+    <string name="create_room_starting">در حال راه‌اندازی سرور محلی…</string>
+    <string name="create_room_code_label">کد اتاق</string>
+    <string name="create_room_address_label">نشانی میزبان</string>
+    <string name="create_room_qr_hint">دوستان این کد QR را اسکن کنند یا از بخش ورود به اتاق در همان وای‌فای متصل شوند</string>
+    <string name="create_room_open_lobby">ورود به لابی</string>
+    <string name="create_room_hotspot_tip">مودم وای‌فای ندارید؟ هات‌اسپات یکی از گوشی‌ها را روشن کنید (بدون اینترنت) و بقیه به آن وصل شوند.</string>
+    <string name="create_room_nsd_active">کشف خودکار محلی فعال است</string>
+    <string name="create_room_nsd_fallback">اگر روتر کشف خودکار را مسدود کرد از QR یا IP استفاده کنید</string>
+
+    <string name="join_room_title">ورود به اتاق</string>
+    <string name="join_room_scan_qr">اسکن کد QR</string>
+    <string name="join_room_stop_scan">توقف دوربین</string>
+    <string name="join_room_camera_permission">برای اسکن کد QR اتاق، مجوز دوربین لازم است.</string>
+    <string name="join_room_grant_camera">اجازه دوربین</string>
+    <string name="join_room_discovered_title">اتاق‌های اطراف</string>
+    <string name="join_room_discovering">در حال جست‌وجو در شبکه وای‌فای…</string>
+    <string name="join_room_no_rooms">هنوز اتاقی پیدا نشد. اتصال به وای‌فای مشترک را بررسی کنید یا از QR/IP استفاده کنید.</string>
+    <string name="join_room_manual_title">اتصال دستی</string>
+    <string name="join_room_ip_label">آدرس IP میزبان</string>
+    <string name="join_room_port_label">پورت</string>
+    <string name="join_room_code_optional">کد اتاق</string>
+    <string name="join_room_connect_btn">اتصال</string>
+    <string name="join_room_connecting">در حال اتصال به میزبان…</string>
+    <string name="join_room_error_invalid_ip">لطفاً IP و پورت معتبر وارد کنید</string>
+    <string name="join_room_isolation_hint">زمان اتصال تمام شد؟ مطمئن شوید هر دو گوشی به یک وای‌فای بدون محدودیت AP Isolation وصل هستند. هات‌اسپات گوشی همیشه کار می‌کند.</string>
+
+    <string name="lobby_title">لابی بازی</string>
+    <string name="lobby_select_game">انتخاب حالت بازی</string>
+    <string name="lobby_start_match">شروع مسابقه</string>
+    <string name="lobby_waiting_host">منتظر شروع مسابقه توسط میزبان…</string>
+    <string name="lobby_toggle_ready">تغییر وضعیت آمادگی</string>
+    <string name="lobby_rename_player">تغییر نام</string>
+    <string name="lobby_assign_team">تیم</string>
+    <string name="lobby_move_up">بالا</string>
+    <string name="lobby_move_down">پایین</string>
+    <string name="lobby_remove_player">حذف</string>
+    <string name="lobby_leave_room">خروج از اتاق</string>
+    <string name="lobby_host_qr_btn">کد QR</string>
+    <string name="lobby_min_players_hint">می‌توانید تک‌نفره تست کنید یا تا ۱۶ بازیکن دعوت کنید.</string>
+
+    <string name="modes_title">انتخاب حالت بازی</string>
+    <string name="modes_settings_title">تنظیمات حالت</string>
+    <string name="modes_apply_and_start">تأیید و شروع</string>
+    <string name="modes_apply">انتخاب این حالت</string>
+    <string name="modes_future_note">معماری موتور برای افزودن ۹ حالت دیگر در نسخه‌های بعدی آماده است</string>
+
+    <string name="mode_rush_name">شتاب (Rush)</string>
+    <string name="mode_rush_desc">هر زمان رنگ هدف شما روی هر گوشی ظاهر شد، سریع لمس کنید!</string>
+    <string name="mode_hold_name">نگه‌دار (Hold)</string>
+    <string name="mode_hold_desc">رنگ خود را نگه دارید تا حلقه کامل شود و امتیاز تیمی جمع کنید.</string>
+    <string name="mode_echo_name">پژواک (Echo)</string>
+    <string name="mode_echo_desc">ترتیب روشن شدن گوشه‌ها را ببینید و همان الگو را تکرار کنید.</string>
+    <string name="mode_duel_name">دوئل (Duel)</string>
+    <string name="mode_duel_desc">منتظر سیگنال بمانید و سریع‌تر از رقبا بدون خطای زودهنگام واکنش نشان دهید.</string>
+
+    <string name="setting_players_per_team">بازیکن در هر تیم</string>
+    <string name="setting_target">هدف</string>
+    <string name="setting_target_own">رنگ خودی</string>
+    <string name="setting_target_others">رنگ بقیه بازیکنان</string>
+    <string name="setting_speed">سرعت</string>
+    <string name="setting_speed_slow">آهسته</string>
+    <string name="setting_speed_normal">معمولی</string>
+    <string name="setting_speed_fast">سریع</string>
+    <string name="setting_duration">مدت راند</string>
+    <string name="setting_duration_short">کوتاه</string>
+    <string name="setting_duration_normal">معمولی</string>
+    <string name="setting_duration_long">طولانی</string>
+    <string name="setting_hold_duration">مدت نگه داشتن</string>
+    <string name="setting_starting_steps">گام‌های اولیه</string>
+    <string name="setting_sequence_order">ترتیب الگو</string>
+    <string name="setting_order_normal">معمولی</string>
+    <string name="setting_order_reverse">معکوس</string>
+    <string name="setting_players_per_battle">بازیکن در هر نبرد</string>
+
+    <string name="game_countdown_ready">آماده شوید!</string>
+    <string name="game_score_label">امتیاز</string>
+    <string name="game_shared_score_label">امتیاز مشترک</string>
+    <string name="game_end_match">پایان بازی</string>
+    <string name="game_host_disconnected_title">اتصال میزبان قطع شد</string>
+    <string name="game_host_disconnected_body">گوشی میزبان خارج شد یا وای‌فای قطع گردید. مسابقه برای جلوگیری از امتیازدهی ناهماهنگ متوقف شد.</string>
+    <string name="game_return_home">بازگشت به خانه</string>
+
+    <string name="rush_tap_target">بزن!</string>
+    <string name="rush_hit_feedback">+100</string>
+    <string name="rush_miss_feedback">-25</string>
+    <string name="hold_press_instruction">نگه دار</string>
+    <string name="hold_keep_holding">رها نکن…</string>
+    <string name="hold_complete_feedback">کامل شد +100</string>
+    <string name="echo_watch_phase">تماشا کن</string>
+    <string name="echo_repeat_phase">تکرار کن</string>
+    <string name="echo_reverse_badge">معکوس</string>
+    <string name="echo_level_label">مرحله %1$d</string>
+    <string name="echo_success">آفرین!</string>
+    <string name="echo_mistake">اشتباه — دوباره</string>
+    <string name="duel_wait_phase">صبر کن…</string>
+    <string name="duel_go_phase">الان بزن!</string>
+    <string name="duel_spectating">نبرد بعدی به‌زودی…</string>
+    <string name="duel_false_start">زود زدی!</string>
+    <string name="duel_won_ms">برد • %1$d ms</string>
+
+    <string name="results_title">نتایج مسابقه</string>
+    <string name="results_winner_label">برنده</string>
+    <string name="results_tie_label">مساوی!</string>
+    <string name="results_coop_label">امتیاز مشترک تیم</string>
+    <string name="results_individual_scores">امتیاز بازیکنان</string>
+    <string name="results_team_scores">امتیاز تیم‌ها</string>
+    <string name="results_replay">بازی مجدد</string>
+    <string name="results_back_lobby">بازگشت به لابی</string>
+
+    <string name="settings_title">تنظیمات</string>
+    <string name="settings_language">زبان برنامه</string>
+    <string name="settings_lang_fa">فارسی (RTL)</string>
+    <string name="settings_lang_en">English (LTR)</string>
+    <string name="settings_theme">پوسته نمایش</string>
+    <string name="settings_theme_system">سیستم</string>
+    <string name="settings_theme_dark">تاریک</string>
+    <string name="settings_theme_light">روشن</string>
+    <string name="settings_sound">افکت صوتی</string>
+    <string name="settings_vibration">لرزش (ویبره)</string>
+    <string name="settings_brightness">افزایش روشنایی حین بازی</string>
+    <string name="settings_high_contrast_symbols">نمادهای پرکنتراست بازیکنان</string>
+    <string name="settings_provisional_rules_note">قوانین دقیق امتیازدهی این ۴ حالت به‌صورت موقت و قابل تنظیم پیاده‌سازی شده‌اند تا در صورت نیاز به سادگی ویرایش شوند.</string>
+
+    <string name="history_title">تاریخچه بازی‌ها</string>
+    <string name="history_empty">هنوز مسابقه‌ای ثبت نشده است. یک اتاق محلی بسازید و اولین بازی را شروع کنید.</string>
+    <string name="history_clear_all">پاک کردن تاریخچه</string>
+    <string name="history_winner_prefix">برنده: %1$s</string>
+    <string name="history_score_suffix">%1$d امتیاز</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "Mescla Local",
+  "description": "Offline local Wi-Fi multiplayer party game turning connected Android phones into a shared game board with Rush, Hold, Echo, and Duel modes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

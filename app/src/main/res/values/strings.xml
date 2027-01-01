@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mescla Local</string>
+    <string name="app_tagline">Turn nearby phones into one shared game board</string>
+    <string name="home_create_room">Create Room</string>
+    <string name="home_join_room">Join Room</string>
+    <string name="home_history">Game History</string>
+    <string name="home_settings">Settings</string>
+    <string name="home_offline_badge">100% Offline • Local Wi-Fi</string>
+    <string name="home_player_name_label">Your Name</string>
+
+    <string name="common_back">Back</string>
+    <string name="common_cancel">Cancel</string>
+    <string name="common_save">Save</string>
+    <string name="common_close">Close</string>
+    <string name="common_retry">Retry</string>
+    <string name="common_ok">OK</string>
+    <string name="common_copy">Copy</string>
+    <string name="common_copied">Copied to clipboard</string>
+    <string name="common_players_count">%1$d / %2$d players</string>
+    <string name="common_host_badge">Host</string>
+    <string name="common_ready">Ready</string>
+    <string name="common_not_ready">Not Ready</string>
+    <string name="common_connected">Connected</string>
+    <string name="common_reconnecting">Reconnecting</string>
+    <string name="common_disconnected">Disconnected</string>
+    <string name="common_team_label">Team %1$d</string>
+    <string name="common_no_team">Solo</string>
+
+    <string name="create_room_title">Create Room</string>
+    <string name="create_room_starting">Starting local server…</string>
+    <string name="create_room_code_label">Room Code</string>
+    <string name="create_room_address_label">Host Address</string>
+    <string name="create_room_qr_hint">Friends scan this QR code or open Join Room on the same Wi-Fi</string>
+    <string name="create_room_open_lobby">Open Lobby</string>
+    <string name="create_room_hotspot_tip">No Wi-Fi router? Turn on one phone\'s Portable Hotspot (no internet needed) and connect all phones to it.</string>
+    <string name="create_room_nsd_active">Local discovery active</string>
+    <string name="create_room_nsd_fallback">Use QR or IP if auto-discovery is blocked by your router</string>
+
+    <string name="join_room_title">Join Room</string>
+    <string name="join_room_scan_qr">Scan QR Code</string>
+    <string name="join_room_stop_scan">Stop Camera</string>
+    <string name="join_room_camera_permission">Camera permission is required to scan the room QR code.</string>
+    <string name="join_room_grant_camera">Allow Camera</string>
+    <string name="join_room_discovered_title">Local Rooms</string>
+    <string name="join_room_discovering">Searching your Wi-Fi network…</string>
+    <string name="join_room_no_rooms">No rooms found yet. Check same Wi-Fi or use QR / IP below.</string>
+    <string name="join_room_manual_title">Manual Connection</string>
+    <string name="join_room_ip_label">Host IP Address</string>
+    <string name="join_room_port_label">Port</string>
+    <string name="join_room_code_optional">Room Code</string>
+    <string name="join_room_connect_btn">Connect</string>
+    <string name="join_room_connecting">Connecting to host…</string>
+    <string name="join_room_error_invalid_ip">Enter a valid IP address and port</string>
+    <string name="join_room_isolation_hint">Timed out? Both phones must share the same Wi-Fi without router AP/Client isolation. A phone hotspot always works.</string>
+
+    <string name="lobby_title">Lobby</string>
+    <string name="lobby_select_game">Choose Game Mode</string>
+    <string name="lobby_start_match">Start Match</string>
+    <string name="lobby_waiting_host">Waiting for host to start…</string>
+    <string name="lobby_toggle_ready">Toggle Ready</string>
+    <string name="lobby_rename_player">Rename</string>
+    <string name="lobby_assign_team">Team</string>
+    <string name="lobby_move_up">Move Up</string>
+    <string name="lobby_move_down">Move Down</string>
+    <string name="lobby_remove_player">Remove</string>
+    <string name="lobby_leave_room">Leave Room</string>
+    <string name="lobby_host_qr_btn">Room QR</string>
+    <string name="lobby_min_players_hint">You can start solo to preview or invite up to 16 players.</string>
+
+    <string name="modes_title">Select Game Mode</string>
+    <string name="modes_settings_title">Mode Settings</string>
+    <string name="modes_apply_and_start">Apply &amp; Start</string>
+    <string name="modes_apply">Use This Mode</string>
+    <string name="modes_future_note">Architecture ready for 9 more modes in future updates</string>
+
+    <string name="mode_rush_name">Rush</string>
+    <string name="mode_rush_desc">Tap your target color whenever it flashes across any phone!</string>
+    <string name="mode_hold_name">Hold</string>
+    <string name="mode_hold_desc">Press and hold your color until the ring completes for the shared score.</string>
+    <string name="mode_echo_name">Echo</string>
+    <string name="mode_echo_desc">Watch the glowing corner sequence and repeat it in order.</string>
+    <string name="mode_duel_name">Duel</string>
+    <string name="mode_duel_desc">Wait for the flash and react fastest without false-starting.</string>
+
+    <string name="setting_players_per_team">Players per team</string>
+    <string name="setting_target">Target</string>
+    <string name="setting_target_own">Own color</string>
+    <string name="setting_target_others">Other players\' colors</string>
+    <string name="setting_speed">Speed</string>
+    <string name="setting_speed_slow">Slow</string>
+    <string name="setting_speed_normal">Normal</string>
+    <string name="setting_speed_fast">Fast</string>
+    <string name="setting_duration">Round duration</string>
+    <string name="setting_duration_short">Short</string>
+    <string name="setting_duration_normal">Normal</string>
+    <string name="setting_duration_long">Long</string>
+    <string name="setting_hold_duration">Hold duration</string>
+    <string name="setting_starting_steps">Starting steps</string>
+    <string name="setting_sequence_order">Sequence order</string>
+    <string name="setting_order_normal">Normal</string>
+    <string name="setting_order_reverse">Reverse</string>
+    <string name="setting_players_per_battle">Players per battle</string>
+
+    <string name="game_countdown_ready">Get Ready!</string>
+    <string name="game_score_label">Score</string>
+    <string name="game_shared_score_label">Shared Score</string>
+    <string name="game_end_match">End Match</string>
+    <string name="game_host_disconnected_title">Host Disconnected</string>
+    <string name="game_host_disconnected_body">The host phone left or lost Wi-Fi. The match was safely paused to avoid inconsistent scores.</string>
+    <string name="game_return_home">Return Home</string>
+
+    <string name="rush_tap_target">TAP!</string>
+    <string name="rush_hit_feedback">+100</string>
+    <string name="rush_miss_feedback">-25</string>
+    <string name="hold_press_instruction">HOLD</string>
+    <string name="hold_keep_holding">KEEP HOLDING…</string>
+    <string name="hold_complete_feedback">COMPLETE +100</string>
+    <string name="echo_watch_phase">WATCH</string>
+    <string name="echo_repeat_phase">REPEAT</string>
+    <string name="echo_reverse_badge">REVERSE</string>
+    <string name="echo_level_label">Level %1$d</string>
+    <string name="echo_success">CLEAR!</string>
+    <string name="echo_mistake">MISS — RETRY</string>
+    <string name="duel_wait_phase">WAIT…</string>
+    <string name="duel_go_phase">TAP NOW!</string>
+    <string name="duel_spectating">Next battle soon…</string>
+    <string name="duel_false_start">TOO EARLY!</string>
+    <string name="duel_won_ms">WIN • %1$d ms</string>
+
+    <string name="results_title">Match Results</string>
+    <string name="results_winner_label">Winner</string>
+    <string name="results_tie_label">Tie Game!</string>
+    <string name="results_coop_label">Team Total</string>
+    <string name="results_individual_scores">Player Scores</string>
+    <string name="results_team_scores">Team Scores</string>
+    <string name="results_replay">Play Again</string>
+    <string name="results_back_lobby">Back to Lobby</string>
+
+    <string name="settings_title">Settings</string>
+    <string name="settings_language">Language</string>
+    <string name="settings_lang_fa">فارسی (RTL)</string>
+    <string name="settings_lang_en">English (LTR)</string>
+    <string name="settings_theme">Theme</string>
+    <string name="settings_theme_system">System</string>
+    <string name="settings_theme_dark">Dark</string>
+    <string name="settings_theme_light">Light</string>
+    <string name="settings_sound">Sound Effects</string>
+    <string name="settings_vibration">Vibration Feedback</string>
+    <string name="settings_brightness">Boost Brightness in Games</string>
+    <string name="settings_high_contrast_symbols">High-Contrast Player Symbols</string>
+    <string name="settings_provisional_rules_note">Rules for Rush, Hold, Echo, and Duel use configurable provisional scoring until official rulebook details are confirmed.</string>
+
+    <string name="history_title">Game History</string>
+    <string name="history_empty">No completed matches yet. Start a local room to record your first game.</string>
+    <string name="history_clear_all">Clear History</string>
+    <string name="history_winner_prefix">Winner: %1$s</string>
+    <string name="history_score_suffix">%1$d pts</string>
+</resources>
