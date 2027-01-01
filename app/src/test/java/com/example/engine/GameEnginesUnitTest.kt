@@ -312,6 +312,235 @@ class GameEnginesUnitTest {
     }
 
     @Test
+    fun `duel resolves battle with no winner when nobody responds and advances to next battle`() {
+        val clock = FakeMonotonicClock(1_000L)
+        val players = makePlayers(4)
+        val engine = DuelEngine()
+        engine.startMatch(
+            "m_duel_timeout",
+            players,
+            ModeConfig(duel = DuelConfig(playersPerBattle = 2, speed = SpeedOption.FAST, duration = DurationOption.SHORT)),
+            clock,
+            seed = 77L
+        )
+
+        val battle1 = engine.snapshot(clock.nowMs()).duel!!
+        assertEquals(1, battle1.battleNumber)
+
+        // Move into SIGNAL phase
+        clock.set(battle1.signalShownAtMs)
+        assertTrue(engine.onTick(clock.nowMs()))
+        assertEquals(DuelBattlePhase.SIGNAL, engine.snapshot(clock.nowMs()).duel!!.phase)
+
+        // Nobody responds before deadline
+        clock.advanceBy(DuelEngine.FAST_SIGNAL_TIMEOUT_MS - 1L)
+        assertFalse(engine.onTick(clock.nowMs()))
+        assertEquals(DuelBattlePhase.SIGNAL, engine.snapshot(clock.nowMs()).duel!!.phase)
+
+        // Reach exact deadline -> resolves as no-winner
+        clock.advanceBy(1L)
+        assertTrue(engine.onTick(clock.nowMs()))
+        val resolved = engine.snapshot(clock.nowMs()).duel!!
+        assertEquals(DuelBattlePhase.RESOLVED, resolved.phase)
+        assertNull(resolved.winnerPlayerId)
+        assertNull(resolved.winningReactionMs)
+        assertTrue(engine.snapshot(clock.nowMs()).scoresByPlayer.values.all { it == 0 })
+
+        // After cooldown, engine advances cleanly to battle 2
+        clock.advanceBy(DuelEngine.NO_WINNER_COOLDOWN_MS)
+        assertTrue(engine.onTick(clock.nowMs()))
+        val battle2 = engine.snapshot(clock.nowMs()).duel!!
+        assertEquals(2, battle2.battleNumber)
+        assertEquals(DuelBattlePhase.WAITING, battle2.phase)
+        assertTrue(battle2.battleId != battle1.battleId)
+    }
+
+    @Test
+    fun `duel handles simultaneous and near-simultaneous responses deterministically`() {
+        val clock = FakeMonotonicClock(1_000L)
+        val players = makePlayers(2)
+        val engine = DuelEngine()
+        engine.startMatch(
+            "m_duel_simul",
+            players,
+            ModeConfig(duel = DuelConfig(playersPerBattle = 2, speed = SpeedOption.NORMAL)),
+            clock,
+            seed = 55L
+        )
+        val duel = engine.snapshot(clock.nowMs()).duel!!
+        val pA = duel.participantIds[0]
+        val pB = duel.participantIds[1]
+
+        clock.set(duel.signalShownAtMs)
+        engine.onTick(clock.nowMs())
+
+        val tapTime = duel.signalShownAtMs + 120L
+        val first = engine.onPlayerInput("ev_a", engine.currentRoundId(), pA, PlayerGameInput.DuelTap(duel.battleId), tapTime)
+        val sameInstant = engine.onPlayerInput("ev_b", engine.currentRoundId(), pB, PlayerGameInput.DuelTap(duel.battleId), tapTime)
+        val nearAfter = engine.onPlayerInput("ev_b2", engine.currentRoundId(), pB, PlayerGameInput.DuelTap(duel.battleId), tapTime + 5L)
+
+        assertTrue(first.accepted)
+        assertEquals("battle_won", first.reason)
+        assertFalse(sameInstant.accepted)
+        assertEquals("battle_already_resolved", sameInstant.reason)
+        assertFalse(nearAfter.accepted)
+        assertEquals("battle_already_resolved", nearAfter.reason)
+
+        val resolved = engine.snapshot(clock.nowMs()).duel!!
+        assertEquals(pA, resolved.winnerPlayerId)
+        assertEquals(120L, resolved.winningReactionMs)
+        assertEquals(100, engine.snapshot(clock.nowMs()).scoresByPlayer[pA])
+        assertEquals(0, engine.snapshot(clock.nowMs()).scoresByPlayer[pB])
+    }
+
+    @Test
+    fun `duel ignores late response after deadline even before tick runs`() {
+        val clock = FakeMonotonicClock(1_000L)
+        val players = makePlayers(2)
+        val engine = DuelEngine()
+        engine.startMatch(
+            "m_duel_late",
+            players,
+            ModeConfig(duel = DuelConfig(playersPerBattle = 2, speed = SpeedOption.NORMAL)),
+            clock,
+            seed = 88L
+        )
+        val duel = engine.snapshot(clock.nowMs()).duel!!
+        val pA = duel.participantIds[0]
+        val pB = duel.participantIds[1]
+
+        clock.set(duel.signalShownAtMs)
+        engine.onTick(clock.nowMs())
+
+        // Response arrives exactly at deadline without an intermediate tick
+        val lateAt = duel.signalShownAtMs + DuelEngine.NORMAL_SIGNAL_TIMEOUT_MS
+        val late = engine.onPlayerInput("late_a", engine.currentRoundId(), pA, PlayerGameInput.DuelTap(duel.battleId), lateAt)
+        assertFalse(late.accepted)
+        assertEquals("signal_expired", late.reason)
+
+        val resolved = engine.snapshot(lateAt).duel!!
+        assertEquals(DuelBattlePhase.RESOLVED, resolved.phase)
+        assertNull(resolved.winnerPlayerId)
+        assertEquals(0, engine.snapshot(lateAt).scoresByPlayer[pA])
+
+        // Move past cooldown to battle 2; late tap referencing expired battle 1 is ignored
+        clock.set(lateAt + DuelEngine.NO_WINNER_COOLDOWN_MS)
+        engine.onTick(clock.nowMs())
+        val battle2 = engine.snapshot(clock.nowMs()).duel!!
+        assertEquals(2, battle2.battleNumber)
+        val staleBattle = engine.onPlayerInput("stale_b", engine.currentRoundId(), pB, PlayerGameInput.DuelTap(duel.battleId), clock.nowMs())
+        assertFalse(staleBattle.accepted)
+        assertEquals("stale_battle", staleBattle.reason)
+    }
+
+    @Test
+    fun `duel rejects duplicate event ids and repeated taps from same player`() {
+        val clock = FakeMonotonicClock(1_000L)
+        val players = makePlayers(2)
+        val engine = DuelEngine()
+        engine.startMatch(
+            "m_duel_dup",
+            players,
+            ModeConfig(duel = DuelConfig(playersPerBattle = 2, speed = SpeedOption.SLOW)),
+            clock,
+            seed = 19L
+        )
+        val duel = engine.snapshot(clock.nowMs()).duel!!
+        val pA = duel.participantIds[0]
+
+        clock.set(duel.signalShownAtMs)
+        engine.onTick(clock.nowMs())
+
+        val win = engine.onPlayerInput("dup_id", engine.currentRoundId(), pA, PlayerGameInput.DuelTap(duel.battleId), duel.signalShownAtMs + 250L)
+        assertTrue(win.accepted)
+        val sameEvent = engine.onPlayerInput("dup_id", engine.currentRoundId(), pA, PlayerGameInput.DuelTap(duel.battleId), duel.signalShownAtMs + 260L)
+        assertFalse(sameEvent.accepted)
+        assertEquals("duplicate_event", sameEvent.reason)
+        val secondTap = engine.onPlayerInput("new_id", engine.currentRoundId(), pA, PlayerGameInput.DuelTap(duel.battleId), duel.signalShownAtMs + 270L)
+        assertFalse(secondTap.accepted)
+        assertEquals("already_responded", secondTap.reason)
+        assertEquals(100, engine.snapshot(clock.nowMs()).scoresByPlayer[pA])
+    }
+
+    @Test
+    fun `duel finishes match cleanly after a no-winner battle past round duration`() {
+        val clock = FakeMonotonicClock(1_000L)
+        val players = makePlayers(2)
+        val engine = DuelEngine()
+        engine.startMatch(
+            "m_duel_end",
+            players,
+            ModeConfig(duel = DuelConfig(playersPerBattle = 2, speed = SpeedOption.NORMAL, duration = DurationOption.SHORT)),
+            clock,
+            seed = 42L
+        )
+        val matchEndMs = clock.nowMs() + 45_000L
+
+        // Advance directly past endMs and signal deadline in one jump (e.g. stalled host tick)
+        clock.set(matchEndMs + 5_000L)
+        assertTrue(engine.onTick(clock.nowMs()))
+        val afterJump = engine.snapshot(clock.nowMs()).duel!!
+        assertEquals(DuelBattlePhase.RESOLVED, afterJump.phase)
+        assertNull(afterJump.winnerPlayerId)
+        assertFalse(engine.isFinished())
+
+        // After no-winner cooldown, match finishes cleanly rather than hanging
+        clock.advanceBy(DuelEngine.NO_WINNER_COOLDOWN_MS)
+        assertTrue(engine.onTick(clock.nowMs()))
+        assertTrue(engine.isFinished())
+
+        val result = engine.buildResult(System.currentTimeMillis())
+        assertTrue(result.winnerPlayerIds.isEmpty())
+    }
+
+    @Test
+    fun `duel reset and endEarly clear stale timers and unresolved battles`() {
+        val clock = FakeMonotonicClock(1_000L)
+        val players = makePlayers(2)
+        val engine = DuelEngine()
+        engine.startMatch(
+            "m_duel_cancel",
+            players,
+            ModeConfig(duel = DuelConfig(playersPerBattle = 2, speed = SpeedOption.NORMAL)),
+            clock,
+            seed = 99L
+        )
+        val duel = engine.snapshot(clock.nowMs()).duel!!
+        clock.set(duel.signalShownAtMs)
+        engine.onTick(clock.nowMs())
+        assertEquals(DuelBattlePhase.SIGNAL, engine.snapshot(clock.nowMs()).duel!!.phase)
+
+        // Cancel match while waiting for a response in SIGNAL
+        engine.endEarly(clock.nowMs() + 500L)
+        assertTrue(engine.isFinished())
+        val cancelledSnap = engine.snapshot(clock.nowMs() + 500L).duel!!
+        assertEquals(DuelBattlePhase.RESOLVED, cancelledSnap.phase)
+        assertNull(cancelledSnap.winnerPlayerId)
+        assertEquals(0L, cancelledSnap.signalShownAtMs)
+        assertTrue(cancelledSnap.participantIds.isEmpty())
+        assertFalse(engine.onTick(clock.nowMs() + 10_000L))
+        assertEquals(
+            "match_finished",
+            engine.onPlayerInput("after_cancel", engine.currentRoundId(), duel.participantIds[0], PlayerGameInput.DuelTap(duel.battleId), clock.nowMs() + 600L).reason
+        )
+
+        // Start a new match and reset mid-SIGNAL -> no stale battle id/participants/timers remain
+        engine.startMatch("m_duel_reset", players, ModeConfig(), clock, seed = 101L)
+        val activeDuel = engine.snapshot(clock.nowMs()).duel!!
+        clock.set(activeDuel.signalShownAtMs)
+        engine.onTick(clock.nowMs())
+        engine.reset()
+        val resetSnap = engine.snapshot(clock.nowMs()).duel!!
+        assertEquals("", resetSnap.battleId)
+        assertEquals(0, resetSnap.battleNumber)
+        assertEquals(0L, resetSnap.signalShownAtMs)
+        assertTrue(resetSnap.participantIds.isEmpty())
+        assertNull(resetSnap.winnerPlayerId)
+        assertFalse(engine.isFinished())
+        assertFalse(engine.onTick(clock.nowMs() + 10_000L))
+    }
+
+    @Test
     fun `identity catalog provides 16 distinct colors and symbols`() {
         assertEquals(16, PlayerIdentityCatalog.SLOTS.size)
         assertEquals(16, PlayerIdentityCatalog.SLOTS.map { it.colorArgb }.toSet().size)

@@ -61,14 +61,24 @@ class RoundRobinDuelScheduler : DuelBattleScheduler {
  * - Players per team: 1 (default), 2..5
  * - Players per battle: 2 (default), 3, 4 (clamped to connected count)
  * - Random wait: Slow 2.0-4.5s, Normal 1.4-3.4s, Fast 0.9-2.2s
+ * - Signal response deadline: Slow 4.0s, Normal 3.0s, Fast 2.0s
  * - Round duration: Short=45s, Normal=75s (default), Long=120s
  * - Early tap = false start (eliminated for this battle, cannot win).
  * - Fastest valid post-signal tap wins battle (+100 pts) and records monotonic reaction ms.
+ * - If nobody responds before the signal deadline, the battle resolves with no winner.
  * - Multiple taps by same participant in same battle are rejected.
  */
 class DuelEngine(
     private val scheduler: DuelBattleScheduler = RoundRobinDuelScheduler()
 ) : GameModeEngine {
+    companion object {
+        const val NO_WINNER_COOLDOWN_MS: Long = 1_400L
+        const val WINNER_COOLDOWN_MS: Long = 1_600L
+        const val SLOW_SIGNAL_TIMEOUT_MS: Long = 4_000L
+        const val NORMAL_SIGNAL_TIMEOUT_MS: Long = 3_000L
+        const val FAST_SIGNAL_TIMEOUT_MS: Long = 2_000L
+    }
+
     override val modeId: GameModeId = GameModeId.DUEL
 
     private var matchId: String = ""
@@ -86,6 +96,7 @@ class DuelEngine(
     private var participants: List<String> = emptyList()
     private var battlePhase: DuelBattlePhase = DuelBattlePhase.WAITING
     private var signalAtMs: Long = 0L
+    private var signalDeadlineMs: Long = 0L
     private var nextBattleAtMs: Long = 0L
     private var falseStarts: MutableSet<String> = mutableSetOf()
     private var respondedInBattle: MutableSet<String> = mutableSetOf()
@@ -116,7 +127,16 @@ class DuelEngine(
         this.dedup.clear()
         this.random = Random(if (seed == 0L) clock.nowMs() else seed)
         this.roundId += 1
+        this.battleId = ""
         this.battleNumber = 0
+        this.participants = emptyList()
+        this.falseStarts.clear()
+        this.respondedInBattle.clear()
+        this.battleWinnerId = null
+        this.winningReactionMs = null
+        this.signalAtMs = 0L
+        this.signalDeadlineMs = 0L
+        this.nextBattleAtMs = 0L
         this.durationMs = when (this.config.duration) {
             DurationOption.SHORT -> 45_000L
             DurationOption.NORMAL -> 75_000L
@@ -129,28 +149,38 @@ class DuelEngine(
     }
 
     override fun onTick(nowMs: Long): Boolean {
-        if (finished) return false
+        if (finished || matchId.isEmpty() || endMs <= 0L) return false
         var changed = false
 
         when (battlePhase) {
             DuelBattlePhase.WAITING -> {
-                if (nowMs >= signalAtMs) {
+                if (participants.isNotEmpty() && falseStarts.containsAll(participants)) {
+                    resolveNoWinner(nowMs)
+                    changed = true
+                } else if (signalAtMs > 0L && nowMs >= signalAtMs) {
                     battlePhase = DuelBattlePhase.SIGNAL
+                    changed = true
+                    // If the tick jumped past the entire signal window, resolve immediately.
+                    if (signalDeadlineMs > 0L && nowMs >= signalDeadlineMs) {
+                        resolveNoWinner(nowMs)
+                    }
+                } else if (nowMs >= endMs) {
+                    finishMatch(nowMs)
                     changed = true
                 }
             }
             DuelBattlePhase.SIGNAL -> {
-                // If all participants false-started, resolve cleanly with no winner.
-                if (participants.isNotEmpty() && falseStarts.containsAll(participants)) {
-                    battlePhase = DuelBattlePhase.RESOLVED
-                    nextBattleAtMs = nowMs + 1_400L
+                val allEliminated = participants.isNotEmpty() && falseStarts.containsAll(participants)
+                val deadlineReached = signalDeadlineMs > 0L && nowMs >= signalDeadlineMs
+                if (allEliminated || deadlineReached) {
+                    resolveNoWinner(nowMs)
                     changed = true
                 }
             }
             DuelBattlePhase.RESOLVED -> {
-                if (nowMs >= nextBattleAtMs) {
+                if (nextBattleAtMs > 0L && nowMs >= nextBattleAtMs) {
                     if (nowMs >= endMs) {
-                        finished = true
+                        finishMatch(nowMs)
                     } else {
                         startNextBattle(nowMs)
                     }
@@ -159,10 +189,6 @@ class DuelEngine(
             }
         }
 
-        if (nowMs >= endMs && battlePhase != DuelBattlePhase.SIGNAL && battlePhase != DuelBattlePhase.RESOLVED) {
-            finished = true
-            changed = true
-        }
         return changed
     }
 
@@ -177,7 +203,7 @@ class DuelEngine(
         if (roundId != this.roundId) return InputOutcome(false, "stale_round")
         if (!dedup.checkAndMark(eventId)) return InputOutcome(false, "duplicate_event")
         if (input !is PlayerGameInput.DuelTap) return InputOutcome(false, "wrong_input_type")
-        if (input.battleId != battleId) return InputOutcome(false, "stale_battle")
+        if (battleId.isEmpty() || input.battleId != battleId) return InputOutcome(false, "stale_battle")
         if (playerId !in participants) return InputOutcome(false, "not_in_battle")
         if (playerId in respondedInBattle) return InputOutcome(false, "already_responded")
 
@@ -186,13 +212,17 @@ class DuelEngine(
                 falseStarts.add(playerId)
                 respondedInBattle.add(playerId)
                 if (falseStarts.containsAll(participants)) {
-                    battlePhase = DuelBattlePhase.RESOLVED
-                    nextBattleAtMs = nowMs + 1_400L
+                    resolveNoWinner(nowMs)
                 }
                 InputOutcome(false, "false_start", feedbackTag = "EARLY")
             }
             DuelBattlePhase.SIGNAL -> {
                 if (playerId in falseStarts) return InputOutcome(false, "false_started_player")
+                if (battleWinnerId != null) return InputOutcome(false, "battle_already_resolved")
+                if (signalDeadlineMs > 0L && nowMs >= signalDeadlineMs) {
+                    resolveNoWinner(nowMs)
+                    return InputOutcome(false, "signal_expired")
+                }
                 respondedInBattle.add(playerId)
                 val reaction = (nowMs - signalAtMs).coerceAtLeast(0L)
                 battleWinnerId = playerId
@@ -203,7 +233,8 @@ class DuelEngine(
                     bestReactionMs[playerId] = reaction
                 }
                 battlePhase = DuelBattlePhase.RESOLVED
-                nextBattleAtMs = nowMs + 1_600L
+                signalDeadlineMs = 0L
+                nextBattleAtMs = nowMs + WINNER_COOLDOWN_MS
                 InputOutcome(true, "battle_won", feedbackTag = "DUEL_WIN")
             }
             DuelBattlePhase.RESOLVED -> InputOutcome(false, "battle_already_resolved")
@@ -212,9 +243,13 @@ class DuelEngine(
 
     override fun onPlayerDisconnected(playerId: String, nowMs: Long) {
         connectedIds.remove(playerId)
+        if (finished) return
         if (playerId in participants && battlePhase != DuelBattlePhase.RESOLVED) {
             respondedInBattle.add(playerId)
             falseStarts.add(playerId)
+            if (participants.isNotEmpty() && falseStarts.containsAll(participants)) {
+                resolveNoWinner(nowMs)
+            }
         }
     }
 
@@ -281,6 +316,17 @@ class DuelEngine(
     }
 
     override fun reset() {
+        matchId = ""
+        battleId = ""
+        battleNumber = 0
+        participants = emptyList()
+        battlePhase = DuelBattlePhase.WAITING
+        signalAtMs = 0L
+        signalDeadlineMs = 0L
+        nextBattleAtMs = 0L
+        targetSlotIndex = 0
+        players = emptyList()
+        connectedIds.clear()
         scores.clear()
         bestReactionMs.clear()
         falseStarts.clear()
@@ -288,18 +334,47 @@ class DuelEngine(
         dedup.clear()
         battleWinnerId = null
         winningReactionMs = null
+        endMs = 0L
         finished = false
     }
 
     override fun endEarly(nowMs: Long) {
+        if (battlePhase != DuelBattlePhase.RESOLVED) {
+            battleWinnerId = null
+            winningReactionMs = null
+        }
         finished = true
         endMs = nowMs
+        battlePhase = DuelBattlePhase.RESOLVED
+        signalAtMs = 0L
+        signalDeadlineMs = 0L
+        nextBattleAtMs = 0L
+        participants = emptyList()
+        falseStarts.clear()
+        respondedInBattle.clear()
+    }
+
+    private fun resolveNoWinner(nowMs: Long) {
+        battleWinnerId = null
+        winningReactionMs = null
+        battlePhase = DuelBattlePhase.RESOLVED
+        signalDeadlineMs = 0L
+        nextBattleAtMs = nowMs + NO_WINNER_COOLDOWN_MS
+    }
+
+    private fun finishMatch(nowMs: Long) {
+        finished = true
+        endMs = endMs.coerceAtMost(nowMs)
+        signalAtMs = 0L
+        signalDeadlineMs = 0L
+        nextBattleAtMs = 0L
+        battlePhase = DuelBattlePhase.RESOLVED
     }
 
     private fun startNextBattle(nowMs: Long) {
         val eligible = players.filter { it.id in connectedIds }
-        if (eligible.isEmpty()) {
-            finished = true
+        if (eligible.isEmpty() || nowMs >= endMs) {
+            finishMatch(nowMs)
             return
         }
         battleNumber += 1
@@ -313,6 +388,14 @@ class DuelEngine(
         targetSlotIndex = picked.first().slotIndex
         battlePhase = DuelBattlePhase.WAITING
         signalAtMs = nowMs + randomWaitMs()
+        signalDeadlineMs = signalAtMs + signalResponseTimeoutMs()
+        nextBattleAtMs = 0L
+    }
+
+    private fun signalResponseTimeoutMs(): Long = when (config.speed) {
+        SpeedOption.SLOW -> SLOW_SIGNAL_TIMEOUT_MS
+        SpeedOption.NORMAL -> NORMAL_SIGNAL_TIMEOUT_MS
+        SpeedOption.FAST -> FAST_SIGNAL_TIMEOUT_MS
     }
 
     private fun randomWaitMs(): Long = when (config.speed) {
