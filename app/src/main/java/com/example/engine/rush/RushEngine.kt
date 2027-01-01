@@ -24,6 +24,17 @@ import com.example.engine.computeTeamAssignments
 import kotlin.random.Random
 
 /**
+ * Returns only the Rush targets assigned to be displayed on [devicePlayerId]'s phone.
+ */
+fun visibleRushTargetsForDevice(
+    targets: List<RushTarget>,
+    devicePlayerId: String
+): List<RushTarget> {
+    if (devicePlayerId.isBlank()) return emptyList()
+    return targets.filter { it.hostDevicePlayerId == devicePlayerId }
+}
+
+/**
  * Rush Mode — Provisional Configurable Rules:
  * - Round duration: Short=30s, Normal=60s (default), Long=90s
  * - Target lifetime: Slow=2400ms, Normal=1600ms (default), Fast=1000ms
@@ -31,8 +42,20 @@ import kotlin.random.Random
  * - Invalid tap: -25 pts (floored at 0)
  * - Target rule: OWN_COLOR (default) or OTHER_PLAYERS
  * - Team mode: auto-groups if playersPerTeam > 1 and no manual teams are assigned.
+ *
+ * Device target assignment model:
+ * - Each connected device receives at most one unclaimed target at a time, keyed by
+ *   `hostDevicePlayerId`, so all players (1..16) stay active without piling tiles onto one phone.
+ * - Target owners are selected exclusively from currently connected players who make the target
+ *   validly tappable by its host device under the active target/team rule.
+ * - Note: Confirm against official MESCLA rules whether OWN_COLOR should also include non-scoring
+ *   distractor tiles or cross-device reaching onto another player's phone.
  */
 class RushEngine : GameModeEngine {
+    companion object {
+        const val CLAIM_FEEDBACK_MS: Long = 250L
+    }
+
     override val modeId: GameModeId = GameModeId.RUSH
 
     private var matchId: String = ""
@@ -45,6 +68,7 @@ class RushEngine : GameModeEngine {
     private var lastFeedback: MutableMap<String, String> = mutableMapOf()
     private var activeTargets: MutableList<RushTarget> = mutableListOf()
     private val claimedTargetIds: MutableSet<String> = mutableSetOf()
+    private val claimedAtMs: MutableMap<String, Long> = mutableMapOf()
     private val dedup = EventDeduplicator()
     private var random: Random = Random(0L)
 
@@ -73,6 +97,7 @@ class RushEngine : GameModeEngine {
         this.lastFeedback.clear()
         this.activeTargets.clear()
         this.claimedTargetIds.clear()
+        this.claimedAtMs.clear()
         this.dedup.clear()
         this.random = Random(if (seed == 0L) clock.nowMs() else seed)
         this.roundId += 1
@@ -89,18 +114,28 @@ class RushEngine : GameModeEngine {
     }
 
     override fun onTick(nowMs: Long): Boolean {
-        if (finished) return false
+        if (finished || matchId.isEmpty() || endMs <= 0L) return false
         var changed = false
 
-        val expired = activeTargets.filter { nowMs >= it.expiresAtMs || it.claimedByPlayerId != null && nowMs >= it.spawnedAtMs + 250L }
+        val expired = activeTargets.filter { target ->
+            val claimTime = claimedAtMs[target.targetId]
+            if (claimTime != null) {
+                nowMs >= claimTime + CLAIM_FEEDBACK_MS
+            } else {
+                nowMs >= target.expiresAtMs
+            }
+        }
         if (expired.isNotEmpty()) {
-            activeTargets.removeAll(expired.toSet())
+            val expiredIds = expired.map { it.targetId }.toSet()
+            activeTargets.removeAll { it.targetId in expiredIds }
+            expiredIds.forEach { claimedAtMs.remove(it) }
             changed = true
         }
 
         if (nowMs >= endMs) {
             finished = true
             activeTargets.clear()
+            claimedAtMs.clear()
             return true
         }
 
@@ -122,6 +157,7 @@ class RushEngine : GameModeEngine {
         if (!dedup.checkAndMark(eventId)) return InputOutcome(false, "duplicate_event")
         if (input !is PlayerGameInput.RushTap) return InputOutcome(false, "wrong_input_type")
         val player = players.find { it.id == playerId } ?: return InputOutcome(false, "unknown_player")
+        if (player.id !in connectedIds) return InputOutcome(false, "player_disconnected")
 
         val target = activeTargets.find { it.targetId == input.targetId }
             ?: return InputOutcome(false, "target_missing")
@@ -133,15 +169,18 @@ class RushEngine : GameModeEngine {
             return InputOutcome(false, "target_expired")
         }
 
-        val isValid = when (config.target) {
-            RushTargetOption.OWN_COLOR -> target.ownerPlayerId == player.id ||
-                (player.teamId > 0 && target.ownerTeamId == player.teamId)
-            RushTargetOption.OTHER_PLAYERS -> target.ownerPlayerId != player.id &&
-                (player.teamId == 0 || target.ownerTeamId != player.teamId)
-        }
+        val isValid = isTargetValidForPlayer(
+            ownerPlayerId = target.ownerPlayerId,
+            ownerTeamId = target.ownerTeamId,
+            player = player
+        )
 
         if (isValid) {
+            if (target.hostDevicePlayerId != player.id) {
+                return InputOutcome(false, "wrong_device")
+            }
             claimedTargetIds.add(target.targetId)
+            claimedAtMs[target.targetId] = nowMs
             val idx = activeTargets.indexOfFirst { it.targetId == target.targetId }
             if (idx >= 0) {
                 activeTargets[idx] = target.copy(claimedByPlayerId = player.id)
@@ -160,12 +199,42 @@ class RushEngine : GameModeEngine {
 
     override fun onPlayerDisconnected(playerId: String, nowMs: Long) {
         connectedIds.remove(playerId)
-        activeTargets.removeAll { it.hostDevicePlayerId == playerId }
+        val removedIds = activeTargets
+            .filter { target ->
+                target.hostDevicePlayerId == playerId ||
+                    (target.claimedByPlayerId == null && target.ownerPlayerId == playerId)
+            }
+            .map { it.targetId }
+            .toSet()
+        if (removedIds.isNotEmpty()) {
+            activeTargets.removeAll { it.targetId in removedIds }
+            removedIds.forEach { claimedAtMs.remove(it) }
+        }
+
+        // Remove any unclaimed targets that no remaining connected host device can validly interact with.
+        val remainingEligibleById = players
+            .filter { it.id in connectedIds }
+            .associateBy { it.id }
+        val orphanedIds = activeTargets
+            .filter { target ->
+                if (target.claimedByPlayerId != null) return@filter false
+                val hostPlayer = remainingEligibleById[target.hostDevicePlayerId] ?: return@filter true
+                !isTargetValidForPlayer(target.ownerPlayerId, target.ownerTeamId, hostPlayer)
+            }
+            .map { it.targetId }
+            .toSet()
+        if (orphanedIds.isNotEmpty()) {
+            activeTargets.removeAll { it.targetId in orphanedIds }
+            orphanedIds.forEach { claimedAtMs.remove(it) }
+        }
     }
 
     override fun onPlayerReconnected(playerId: String, nowMs: Long) {
         if (players.any { it.id == playerId }) {
             connectedIds.add(playerId)
+            if (!finished && matchId.isNotEmpty() && nowMs < endMs) {
+                refillTargets(nowMs)
+            }
         }
     }
 
@@ -231,12 +300,15 @@ class RushEngine : GameModeEngine {
     }
 
     override fun reset() {
+        matchId = ""
         activeTargets.clear()
         claimedTargetIds.clear()
+        claimedAtMs.clear()
         dedup.clear()
         scores.clear()
         invalidTaps.clear()
         lastFeedback.clear()
+        endMs = 0L
         finished = false
     }
 
@@ -244,6 +316,7 @@ class RushEngine : GameModeEngine {
         finished = true
         endMs = nowMs
         activeTargets.clear()
+        claimedAtMs.clear()
     }
 
     private fun targetLifetimeMs(): Long = when (config.speed) {
@@ -252,30 +325,47 @@ class RushEngine : GameModeEngine {
         SpeedOption.FAST -> 1_000L
     }
 
+    private fun isTargetValidForPlayer(
+        ownerPlayerId: String,
+        ownerTeamId: Int,
+        player: PlayerIdentity
+    ): Boolean = when (config.target) {
+        RushTargetOption.OWN_COLOR ->
+            ownerPlayerId == player.id ||
+                (player.teamId > 0 && ownerTeamId == player.teamId)
+        RushTargetOption.OTHER_PLAYERS ->
+            ownerPlayerId != player.id &&
+                (player.teamId == 0 || ownerTeamId != player.teamId)
+    }
+
+    private fun validOwnersForHost(
+        hostDevice: PlayerIdentity,
+        eligible: List<PlayerIdentity>
+    ): List<PlayerIdentity> = eligible.filter { candidate ->
+        isTargetValidForPlayer(candidate.id, candidate.teamId, hostDevice)
+    }
+
     private fun refillTargets(nowMs: Long): Boolean {
         val eligible = players.filter { it.id in connectedIds }
         if (eligible.isEmpty()) return false
 
-        val desiredCount = when {
-            eligible.size <= 1 -> 1
-            eligible.size <= 3 -> 2
-            else -> 3
-        }.coerceAtMost(eligible.size.coerceAtLeast(1))
-
-        val unclaimedCount = activeTargets.count { it.claimedByPlayerId == null }
-        if (unclaimedCount >= desiredCount) return false
+        // Keep at most one active target (unclaimed or in brief claim feedback) per device
+        // so targets scale cleanly across 1..16 connected phones without piling onto one screen.
+        val occupiedDeviceIds = activeTargets.map { it.hostDevicePlayerId }.toMutableSet()
+        val availableDevices = eligible
+            .filter { it.id !in occupiedDeviceIds }
+            .shuffled(random)
+        if (availableDevices.isEmpty()) return false
 
         var added = false
         val lifetime = targetLifetimeMs()
-        while (activeTargets.count { it.claimedByPlayerId == null } < desiredCount) {
-            val hostDevice = eligible[random.nextInt(eligible.size)]
-            val owner = when {
-                config.target == RushTargetOption.OTHER_PLAYERS && eligible.size > 1 -> {
-                    val others = eligible.filter { it.id != hostDevice.id }
-                    if (others.isNotEmpty()) others[random.nextInt(others.size)] else hostDevice
-                }
-                else -> eligible[random.nextInt(eligible.size)]
-            }
+        for (hostDevice in availableDevices) {
+            val validOwners = validOwnersForHost(hostDevice, eligible)
+            // Never spawn a target that the intended device cannot validly tap
+            // (e.g. OTHER_PLAYERS with only 1 player or all connected players on the same team).
+            if (validOwners.isEmpty()) continue
+
+            val owner = validOwners[random.nextInt(validOwners.size)]
             targetCounter += 1
             activeTargets.add(
                 RushTarget(
@@ -288,6 +378,7 @@ class RushEngine : GameModeEngine {
                     expiresAtMs = nowMs + lifetime
                 )
             )
+            occupiedDeviceIds.add(hostDevice.id)
             added = true
         }
         return added

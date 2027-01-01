@@ -2,6 +2,7 @@ package com.example.network.server
 
 import com.example.core.MonotonicClock
 import com.example.domain.ConnectionStatus
+import com.example.domain.DuelBattlePhase
 import com.example.domain.GameModeId
 import com.example.domain.MatchResult
 import com.example.domain.ModeConfig
@@ -38,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,8 +48,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.seconds
 
@@ -70,8 +74,11 @@ class HostGameServer(
 
     private val sessionsByPlayerId = ConcurrentHashMap<String, ClientSession>()
     private val playerTokens = ConcurrentHashMap<String, String>() // token -> playerId
+    private val joinRequestIdToToken = ConcurrentHashMap<String, String>() // joinRequestId -> token
     private val lastHeartbeatMs = ConcurrentHashMap<String, Long>()
     private val lastClientSeq = ConcurrentHashMap<String, Long>()
+    private val clockSync = ClockSyncTracker()
+    private val lastInputTimingByPlayer = ConcurrentHashMap<String, ClockSyncTracker.TimestampValidationResult>()
 
     private var roomId: String = ""
     private var roomCode: String = ""
@@ -99,8 +106,58 @@ class HostGameServer(
 
     private class ClientSession(
         val sessionId: String,
-        val socket: DefaultWebSocketServerSession
-    )
+        val socket: DefaultWebSocketServerSession,
+        private val scope: CoroutineScope
+    ) {
+        private val outbound = Channel<String>(capacity = 256)
+        private val closed = AtomicBoolean(false)
+        private val senderJob: Job = scope.launch {
+            try {
+                for (payload in outbound) {
+                    socket.send(Frame.Text(payload))
+                }
+            } catch (_: Exception) {
+                // Socket dropped or send failed; departure cleanup handles session state.
+            } finally {
+                closed.set(true)
+            }
+        }
+
+        fun enqueue(payload: String): Boolean {
+            if (closed.get()) return false
+            val sent = outbound.trySend(payload).isSuccess
+            if (!sent && !closed.get()) {
+                // Bounded queue overflow on a stalled client: close so client reconnects cleanly
+                // and receives a fresh authoritative snapshot with no silent version gaps.
+                close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "Slow consumer"))
+            }
+            return sent
+        }
+
+        suspend fun closeAfterFlush(finalPayload: String?, reason: CloseReason, timeoutMs: Long = 300L) {
+            if (!closed.compareAndSet(false, true)) return
+            if (finalPayload != null) {
+                outbound.trySend(finalPayload)
+            }
+            outbound.close()
+            withTimeoutOrNull(timeoutMs) { senderJob.join() }
+            runCatching { socket.close(reason) }
+            senderJob.cancel()
+        }
+
+        fun close(reason: CloseReason? = null) {
+            if (!closed.compareAndSet(false, true)) return
+            outbound.close()
+            scope.launch {
+                if (reason != null) {
+                    runCatching { socket.close(reason) }
+                } else {
+                    runCatching { socket.close() }
+                }
+                senderJob.cancel()
+            }
+        }
+    }
 
     suspend fun start(
         hostDisplayName: String,
@@ -136,8 +193,11 @@ class HostGameServer(
             )
             sessionsByPlayerId.clear()
             playerTokens.clear()
+            joinRequestIdToToken.clear()
             lastHeartbeatMs.clear()
             lastClientSeq.clear()
+            clockSync.clear()
+            lastInputTimingByPlayer.clear()
         }
 
         val engine = embeddedServer(CIO, port = requestedPort, host = bindHost) {
@@ -172,6 +232,12 @@ class HostGameServer(
 
     fun getHostPlayerId(): String = hostPlayerId
 
+    internal fun syncEstimateForPlayer(playerId: String): ClockSyncTracker.SyncEstimate? =
+        clockSync.estimateFor(playerId, clock.nowMs())
+
+    internal fun lastInputTimingForPlayer(playerId: String): ClockSyncTracker.TimestampValidationResult? =
+        lastInputTimingByPlayer[playerId]
+
     suspend fun stop() {
         tickJob?.cancel()
         tickJob = null
@@ -181,14 +247,17 @@ class HostGameServer(
         watchdogJob = null
 
         val closingJson = encodeServerMessage(ServerMessage.HostClosing("host_closed"))
+        val reason = CloseReason(CloseReason.Codes.NORMAL, "Host closed room")
         sessionsByPlayerId.values.toList().forEach { session ->
             runCatching {
-                session.socket.send(Frame.Text(closingJson))
-                session.socket.close(CloseReason(CloseReason.Codes.NORMAL, "Host closed room"))
+                session.closeAfterFlush(closingJson, reason)
             }
         }
         sessionsByPlayerId.clear()
         playerTokens.clear()
+        joinRequestIdToToken.clear()
+        clockSync.clear()
+        lastInputTimingByPlayer.clear()
         runCatching { server?.stop(150, 300) }
         server = null
         _isRunning.value = false
@@ -235,18 +304,14 @@ class HostGameServer(
         val removed = players.removeAll { it.id == playerId }
         if (!removed) return@withLock
         reindexPlayersLocked()
-        playerTokens.entries.removeAll { it.value == playerId }
+        clearTokensForPlayerLocked(playerId)
         lastHeartbeatMs.remove(playerId)
         lastClientSeq.remove(playerId)
+        clockSync.removePlayer(playerId)
+        lastInputTimingByPlayer.remove(playerId)
         activeEngine?.onPlayerDisconnected(playerId, clock.nowMs())
-        val session = sessionsByPlayerId.remove(playerId)
-        if (session != null) {
-            scope.launch {
-                runCatching {
-                    session.socket.close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Removed by host"))
-                }
-            }
-        }
+        sessionsByPlayerId.remove(playerId)
+            ?.close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "Removed by host"))
         publishAndBroadcastLocked()
     }
 
@@ -416,10 +481,9 @@ class HostGameServer(
 
                 when (msg) {
                     is ClientMessage.JoinRequest -> {
-                        val acceptResult = processJoinRequest(sessionId, socket, msg)
-                        if (acceptResult != null) {
-                            boundPlayerId = acceptResult.playerId
-                            socket.send(Frame.Text(encodeServerMessage(acceptResult)))
+                        val acceptedPlayerId = processJoinRequest(sessionId, socket, msg)
+                        if (acceptedPlayerId != null) {
+                            boundPlayerId = acceptedPlayerId
                         }
                     }
                     is ClientMessage.SetReady -> {
@@ -449,18 +513,37 @@ class HostGameServer(
                     }
                     is ClientMessage.GameInput -> {
                         val pid = boundPlayerId ?: continue
-                        val ack = mutex.withLock {
-                            lastHeartbeatMs[pid] = clock.nowMs()
+                        mutex.withLock {
+                            val receiveNowMs = clock.nowMs()
+                            lastHeartbeatMs[pid] = receiveNowMs
                             val engine = activeEngine
-                            if (phase != RoomPhase.PLAYING || engine == null) {
+                            val ack = if (phase != RoomPhase.PLAYING || engine == null) {
                                 ServerMessage.InputAck(msg.eventId, false, "not_playing")
                             } else {
+                                val minValidEventTimeMs = if (selectedMode == GameModeId.DUEL) {
+                                    val duelSnap = engine.snapshot(receiveNowMs).duel
+                                    if (duelSnap?.phase == DuelBattlePhase.SIGNAL && duelSnap.signalShownAtMs > 0L) {
+                                        duelSnap.signalShownAtMs
+                                    } else {
+                                        null
+                                    }
+                                } else {
+                                    null
+                                }
+                                val timing = clockSync.validateEventTimestamp(
+                                    playerId = pid,
+                                    clientSentAtMs = msg.clientSentAtMs,
+                                    receiveNowMs = receiveNowMs,
+                                    minValidEventTimeMs = minValidEventTimeMs
+                                )
+                                lastInputTimingByPlayer[pid] = timing
+
                                 val outcome = engine.onPlayerInput(
                                     eventId = msg.eventId,
                                     roundId = msg.roundId,
                                     playerId = pid,
                                     input = msg.input,
-                                    nowMs = clock.nowMs()
+                                    nowMs = timing.effectiveTimeMs
                                 )
                                 if (engine.isFinished()) {
                                     finalizeMatchLocked()
@@ -474,19 +557,34 @@ class HostGameServer(
                                     feedbackTag = outcome.feedbackTag
                                 )
                             }
+                            enqueueToPlayer(pid, ack)
                         }
-                        runCatching { socket.send(Frame.Text(encodeServerMessage(ack))) }
                     }
                     is ClientMessage.Ping -> {
                         val pid = boundPlayerId
-                        if (pid != null) {
-                            lastHeartbeatMs[pid] = clock.nowMs()
-                        }
+                        val serverNow = clock.nowMs()
                         val pong = ServerMessage.Pong(
                             clientSentAtMs = msg.clientSentAtMs,
-                            serverNowMs = clock.nowMs()
+                            serverNowMs = serverNow
                         )
-                        runCatching { socket.send(Frame.Text(encodeServerMessage(pong))) }
+                        if (pid != null) {
+                            lastHeartbeatMs[pid] = serverNow
+                            enqueueToPlayer(pid, pong)
+                        } else {
+                            runCatching { socket.send(Frame.Text(encodeServerMessage(pong))) }
+                        }
+                    }
+                    is ClientMessage.SyncProbeReply -> {
+                        val pid = boundPlayerId ?: continue
+                        val receivedAtMs = clock.nowMs()
+                        lastHeartbeatMs[pid] = receivedAtMs
+                        clockSync.recordProbeReply(
+                            playerId = pid,
+                            probeId = msg.probeId,
+                            echoedServerSentAtMs = msg.serverSentAtMs,
+                            clientTimeMs = msg.clientTimeMs,
+                            hostReceivedAtMs = receivedAtMs
+                        )
                     }
                     is ClientMessage.Leave -> {
                         val pid = boundPlayerId ?: continue
@@ -510,7 +608,7 @@ class HostGameServer(
         sessionId: String,
         socket: DefaultWebSocketServerSession,
         req: ClientMessage.JoinRequest
-    ): ServerMessage.JoinAccepted? {
+    ): String? {
         if (req.protocolVersion != PROTOCOL_VERSION) {
             runCatching {
                 socket.send(Frame.Text(encodeServerMessage(ServerMessage.JoinRejected("protocol_mismatch"))))
@@ -528,30 +626,50 @@ class HostGameServer(
         }
 
         return mutex.withLock {
-            // Reconnection flow via session token (prevents duplicate ghost identities!)
-            val existingPid = req.reconnectToken?.let { playerTokens[it] }
+            // Reconnection via session token OR idempotent initial retry via joinRequestId.
+            // Prevents duplicate ghost players if an initial JoinAccepted was lost in transit.
+            val recoveredToken = when {
+                req.reconnectToken != null && playerTokens.containsKey(req.reconnectToken) -> req.reconnectToken
+                req.joinRequestId.isNotBlank() -> joinRequestIdToToken[req.joinRequestId]?.takeIf { playerTokens.containsKey(it) }
+                else -> null
+            }
+            val existingPid = recoveredToken?.let { playerTokens[it] }
             if (existingPid != null) {
                 val idx = players.indexOfFirst { it.id == existingPid }
                 if (idx >= 0) {
-                    val staleSession = sessionsByPlayerId.put(existingPid, ClientSession(sessionId, socket))
-                    if (staleSession != null && staleSession.sessionId != sessionId) {
-                        scope.launch {
-                            runCatching {
-                                staleSession.socket.close(CloseReason(CloseReason.Codes.NORMAL, "Replaced by reconnect"))
-                            }
+                    val current = sessionsByPlayerId[existingPid]
+                    val session = if (current != null && current.sessionId == sessionId) {
+                        current
+                    } else {
+                        val next = ClientSession(sessionId, socket, scope)
+                        val stale = sessionsByPlayerId.put(existingPid, next)
+                        if (stale != null && stale.sessionId != sessionId) {
+                            stale.close(CloseReason(CloseReason.Codes.NORMAL, "Replaced by reconnect"))
                         }
+                        next
+                    }
+                    if (req.joinRequestId.isNotBlank()) {
+                        joinRequestIdToToken[req.joinRequestId] = recoveredToken
                     }
                     players[idx] = players[idx].copy(status = ConnectionStatus.CONNECTED)
-                    lastHeartbeatMs[existingPid] = clock.nowMs()
-                    activeEngine?.onPlayerReconnected(existingPid, clock.nowMs())
+                    val now = clock.nowMs()
+                    lastHeartbeatMs[existingPid] = now
+                    activeEngine?.onPlayerReconnected(existingPid, now)
                     val snapshot = buildSnapshotLocked()
                     _roomState.value = snapshot
-                    broadcastLocked(snapshot, excludePlayerId = existingPid)
-                    return@withLock ServerMessage.JoinAccepted(
-                        playerId = existingPid,
-                        sessionToken = req.reconnectToken,
-                        room = snapshot
+                    // Enqueue JoinAccepted BEFORE any subsequent StateUpdate can be sent on this session.
+                    session.enqueue(
+                        encodeServerMessage(
+                            ServerMessage.JoinAccepted(
+                                playerId = existingPid,
+                                sessionToken = recoveredToken,
+                                room = snapshot
+                            )
+                        )
                     )
+                    sendSyncProbeLocked(existingPid, session, now)
+                    broadcastLocked(snapshot, excludePlayerId = existingPid)
+                    return@withLock existingPid
                 }
             }
 
@@ -579,6 +697,7 @@ class HostGameServer(
             val newPlayerId = "p_${UUID.randomUUID().toString().take(8)}"
             val newToken = UUID.randomUUID().toString()
             val safeName = req.displayName.trim().take(20).ifEmpty { "بازیکن ${players.size + 1}" }
+            val now = clock.nowMs()
 
             players.add(
                 PlayerIdentity(
@@ -592,19 +711,30 @@ class HostGameServer(
                     orderIndex = players.size
                 )
             )
+            val newSession = ClientSession(sessionId, socket, scope)
             playerTokens[newToken] = newPlayerId
-            sessionsByPlayerId[newPlayerId] = ClientSession(sessionId, socket)
-            lastHeartbeatMs[newPlayerId] = clock.nowMs()
+            if (req.joinRequestId.isNotBlank()) {
+                joinRequestIdToToken[req.joinRequestId] = newToken
+            }
+            sessionsByPlayerId[newPlayerId] = newSession
+            lastHeartbeatMs[newPlayerId] = now
             lastClientSeq[newPlayerId] = 0L
 
             val snapshot = buildSnapshotLocked()
             _roomState.value = snapshot
-            broadcastLocked(snapshot, excludePlayerId = newPlayerId)
-            ServerMessage.JoinAccepted(
-                playerId = newPlayerId,
-                sessionToken = newToken,
-                room = snapshot
+            // Enqueue JoinAccepted inside mutex so it is strictly the first frame on the new FIFO channel.
+            newSession.enqueue(
+                encodeServerMessage(
+                    ServerMessage.JoinAccepted(
+                        playerId = newPlayerId,
+                        sessionToken = newToken,
+                        room = snapshot
+                    )
+                )
             )
+            sendSyncProbeLocked(newPlayerId, newSession, now)
+            broadcastLocked(snapshot, excludePlayerId = newPlayerId)
+            newPlayerId
         }
     }
 
@@ -616,12 +746,15 @@ class HostGameServer(
         val currentSession = sessionsByPlayerId[playerId]
         // Ignore stale socket close callbacks after a reconnect replaced the session.
         if (currentSession != null && currentSession.sessionId != sessionId) return@withLock
-        sessionsByPlayerId.remove(playerId)
+        sessionsByPlayerId.remove(playerId)?.close()
         lastHeartbeatMs.remove(playerId)
 
         if (explicitLeave && phase == RoomPhase.LOBBY) {
             players.removeAll { it.id == playerId }
-            playerTokens.entries.removeAll { it.value == playerId }
+            clearTokensForPlayerLocked(playerId)
+            lastClientSeq.remove(playerId)
+            clockSync.removePlayer(playerId)
+            lastInputTimingByPlayer.remove(playerId)
             reindexPlayersLocked()
         } else {
             val idx = players.indexOfFirst { it.id == playerId }
@@ -637,7 +770,7 @@ class HostGameServer(
         watchdogJob?.cancel()
         watchdogJob = scope.launch {
             while (isActive) {
-                delay(4_000L)
+                delay(2_500L)
                 val now = clock.nowMs()
                 mutex.withLock {
                     var changed = false
@@ -655,12 +788,41 @@ class HostGameServer(
                             changed = true
                         }
                     }
+                    // Periodically issue host-controlled clock sync probes to all active sessions.
+                    sessionsByPlayerId.forEach { (pid, session) ->
+                        sendSyncProbeLocked(pid, session, now)
+                    }
                     if (changed) {
                         publishAndBroadcastLocked()
                     }
                 }
             }
         }
+    }
+
+    private fun clearTokensForPlayerLocked(playerId: String) {
+        val removedTokens = playerTokens.entries
+            .filter { it.value == playerId }
+            .map { it.key }
+            .toSet()
+        removedTokens.forEach { playerTokens.remove(it) }
+        joinRequestIdToToken.entries.removeAll { it.value in removedTokens }
+    }
+
+    private fun sendSyncProbeLocked(playerId: String, session: ClientSession, nowMs: Long) {
+        val probeId = clockSync.issueProbe(playerId, nowMs)
+        session.enqueue(
+            encodeServerMessage(
+                ServerMessage.SyncProbe(
+                    probeId = probeId,
+                    serverSentAtMs = nowMs
+                )
+            )
+        )
+    }
+
+    private fun enqueueToPlayer(playerId: String, message: ServerMessage) {
+        sessionsByPlayerId[playerId]?.enqueue(encodeServerMessage(message))
     }
 
     private fun checkSeqLocked(playerId: String, seq: Long): Boolean {
@@ -711,9 +873,7 @@ class HostGameServer(
         val payload = encodeServerMessage(ServerMessage.StateUpdate(snapshot))
         sessionsByPlayerId.forEach { (pid, session) ->
             if (pid == excludePlayerId) return@forEach
-            scope.launch {
-                runCatching { session.socket.send(Frame.Text(payload)) }
-            }
+            session.enqueue(payload)
         }
     }
 

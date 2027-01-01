@@ -29,7 +29,8 @@ sealed interface ClientMessage {
         val displayName: String,
         val roomCode: String = "",
         val reconnectToken: String? = null,
-        val clientSentAtMs: Long = 0L
+        val clientSentAtMs: Long = 0L,
+        val joinRequestId: String = ""
     ) : ClientMessage
 
     @Serializable
@@ -57,6 +58,13 @@ sealed interface ClientMessage {
     data class Ping(
         val clientSentAtMs: Long,
         val seq: Long
+    ) : ClientMessage
+
+    @Serializable
+    data class SyncProbeReply(
+        val probeId: Long,
+        val serverSentAtMs: Long,
+        val clientTimeMs: Long
     ) : ClientMessage
 
     @Serializable
@@ -97,6 +105,12 @@ sealed interface ServerMessage {
     data class Pong(
         val clientSentAtMs: Long,
         val serverNowMs: Long
+    ) : ServerMessage
+
+    @Serializable
+    data class SyncProbe(
+        val probeId: Long,
+        val serverSentAtMs: Long
     ) : ServerMessage
 
     @Serializable

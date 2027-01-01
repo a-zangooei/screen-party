@@ -62,6 +62,7 @@ import com.example.domain.GameSnapshot
 import com.example.domain.PlayerGameInput
 import com.example.domain.PlayerIdentity
 import com.example.domain.RoomPhase
+import com.example.engine.rush.visibleRushTargetsForDevice
 import com.example.network.client.ClientConnectionState
 import com.example.ui.MesclaUiState
 import com.example.ui.components.ConnectionDot
@@ -194,7 +195,7 @@ fun GamePlayScreen(
                         when (snapshot.mode) {
                             GameModeId.RUSH -> RushArena(
                                 snapshot = snapshot,
-                                localPlayer = localPlayer,
+                                localDevicePlayerId = uiState.localPlayerId.orEmpty(),
                                 players = room.players,
                                 highContrast = uiState.settings.highContrastSymbols,
                                 onTap = { targetId, ownerId ->
@@ -258,14 +259,14 @@ fun GamePlayScreen(
 @Composable
 private fun RushArena(
     snapshot: GameSnapshot,
-    localPlayer: PlayerIdentity,
+    localDevicePlayerId: String,
     players: List<PlayerIdentity>,
     highContrast: Boolean,
     onTap: (String, String) -> Unit
 ) {
     val rush = snapshot.rush ?: return
-    val targets = rush.activeTargets.ifEmpty { emptyList() }
-    val feedback = rush.lastFeedbackByPlayer[localPlayer.id]
+    val targets = visibleRushTargetsForDevice(rush.activeTargets, localDevicePlayerId)
+    val feedback = rush.lastFeedbackByPlayer[localDevicePlayerId]
 
     Column(modifier = Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Live compact leaderboard strip
@@ -342,7 +343,11 @@ private fun RushArena(
                                     showHighContrastRing = true
                                 )
                                 Text(
-                                    text = if (claimed && feedback != null) feedback else stringResource(R.string.rush_tap_target),
+                                    text = if (claimed && target.claimedByPlayerId == localDevicePlayerId && feedback != null) {
+                                        feedback
+                                    } else {
+                                        stringResource(R.string.rush_tap_target)
+                                    },
                                     style = MaterialTheme.typography.headlineLarge,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = tileFg
